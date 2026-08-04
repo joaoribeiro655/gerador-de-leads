@@ -106,7 +106,7 @@ function mapCasaItem(item, city) {
  * @param {{cnaes?:string[], uf?:string, city?:string, limit?:number}} opts
  */
 async function listByCnae(opts = {}) {
-  const { cnaes = ["4511101", "4511102"], uf, city, limit = 50 } = opts;
+  const { cnaes = ["4511101", "4511102"], uf, city, limit = 50, onProgress } = opts;
   const body = {
     query: {
       termo: [],
@@ -131,7 +131,18 @@ async function listByCnae(opts = {}) {
         headers: { "Content-Type": "application/json", "User-Agent": UA },
         body: JSON.stringify(body),
       });
-      if (!res.ok) break;
+      const ct = res.headers.get("content-type") || "";
+      // A Casa dos Dados passou a proteger o acesso com Cloudflare: em vez de
+      // JSON, devolve uma página de desafio ("Just a moment…"). Detectamos isso
+      // e avisamos, em vez de silenciosamente retornar zero.
+      if (!res.ok || !ct.includes("json")) {
+        const sample = await res.text().catch(() => "");
+        if (/just a moment|cloudflare|challenge|captcha/i.test(sample) || !ct.includes("json")) {
+          onProgress &&
+            onProgress("⚠️ Base CNPJ (Casa dos Dados) está bloqueada por Cloudflare — use o Google Maps.");
+        }
+        break;
+      }
       json = await res.json();
     } catch {
       break;

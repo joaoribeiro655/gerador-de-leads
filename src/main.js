@@ -6,9 +6,10 @@ const path = require("node:path");
 
 const { scrapeGoogleMaps } = require("./sources/googleMaps");
 const { extractFromWebsite, phoneToWhatsapp } = require("./sources/website");
-const { listByCnae, enrichByCnpj, UFS } = require("./sources/cnpj");
+const { listByCnae, enrichByCnpj } = require("./sources/cnpj");
 const { enrichLinkedin } = require("./sources/linkedin");
 const { createSearcher } = require("./sources/websearch");
+const { BRAZIL_CITIES } = require("./data/brazilCities");
 const { bestGuessEmail, bestVerifiedEmail, domainFromUrl, pickBestEmail } = require("./sources/email");
 const { findEmailBySearch } = require("./sources/emailSearch");
 const { validateEmail, STATUS_LABEL } = require("./sources/emailValidate");
@@ -98,10 +99,15 @@ ipcMain.handle("run", async (event, params) => {
   let leads = [];
 
   try {
-    // 1) Google Maps (fonte principal)
+    // 1) Google Maps (fonte principal). No modo "Brasil inteiro" varre a lista
+    //    curada das maiores cidades de todos os estados (cobertura nacional
+    //    real e confiável, já que a base pública de CNPJ ficou atrás de captcha).
     if (sources.maps) {
-      const targets = cities.length ? cities : [""];
+      const targets = nationwide ? BRAZIL_CITIES : cities.length ? cities : [""];
+      let ci = 0;
       for (const city of targets) {
+        ci++;
+        if (nationwide) progress(`Brasil inteiro — ${city} (${ci}/${targets.length})…`);
         const query = city ? `${businessType} em ${city}` : businessType;
         const found = await scrapeGoogleMaps({ query, limit, onProgress: progress });
         for (const f of found) f.city = f.city || city;
@@ -110,24 +116,15 @@ ipcMain.handle("run", async (event, params) => {
     }
 
     // 2) Base de CNPJ (Casa dos Dados) — lista por CNAE + município/UF.
-    //    No modo "Brasil inteiro", varre as 27 UFs (cobertura nacional real,
-    //    sem depender de digitar cidade por cidade).
+    //    Obs.: a Casa dos Dados passou a exigir desafio Cloudflare, então essa
+    //    fonte pode não retornar nada; listByCnae avisa quando é bloqueada.
+    //    O "Brasil inteiro" é feito pelo Google Maps (passo 1), não por aqui.
     if (sources.cnpj) {
-      if (nationwide) {
-        progress("Base CNPJ — varrendo o Brasil inteiro (27 UFs)…");
-        let i = 0;
-        for (const estado of UFS) {
-          progress(`CNPJs por CNAE em ${estado} (${++i}/${UFS.length})…`);
-          const found = await listByCnae({ cnaes: cnae, uf: estado, city: "", limit });
-          leads.push(...found);
-        }
-      } else {
-        const targets = cities.length ? cities : [""];
-        for (const city of targets) {
-          progress(`Buscando CNPJs (${city || uf || "geral"})…`);
-          const found = await listByCnae({ cnaes: cnae, uf, city, limit });
-          leads.push(...found);
-        }
+      const targets = cities.length ? cities : [""];
+      for (const city of targets) {
+        progress(`Buscando CNPJs (${city || uf || "geral"})…`);
+        const found = await listByCnae({ cnaes: cnae, uf, city, limit, onProgress: progress });
+        leads.push(...found);
       }
     }
 

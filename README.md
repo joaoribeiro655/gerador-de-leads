@@ -61,35 +61,36 @@ para a pasta **Aplicativos**.
 > atualiza a cada vez que abre. Se preferir o `.app`, refaça `npm run dist` quando
 > quiser atualizar.
 
-## Buscar no Brasil inteiro + focar em decisores (estilo Apollo) 🇧🇷
+## Buscar no Brasil inteiro + focar em decisores 🇧🇷
 
-Sem chave paga, a forma de cobrir o **país inteiro** e chegar nos **decisores
-reais** é a **base da Receita (CNPJ)** — ela lista 100% das empresas ativas por
-ramo (CNAE) e traz o **QSA** (sócios/administradores), que são os donos.
-
-- **Brasil inteiro** — marque a caixa 🇧🇷 e o app varre as **27 UFs** na base
-  CNPJ pelo CNAE escolhido, sem você digitar cidade por cidade. (Liga a fonte
-  *Base de CNPJ* automaticamente.)
-- **CNAE** — troque o código para mirar qualquer nicho (vazio = concessionárias).
-  Veja a [tabela de CNAEs do IBGE](https://cnae.ibge.gov.br/).
-- **Decisor** — o app pega o sócio de maior cargo do QSA
-  (presidente → administrador → diretor → titular → sócio), **ignorando sócios
-  que são outras empresas**, e usa esse nome como alvo do e-mail.
+- **Brasil inteiro** — marque a caixa 🇧🇷 e o app varre **as maiores cidades de
+  todos os 27 estados** no Google Maps (lista curada em `src/data/brazilCities.js`),
+  usando o **Tipo de negócio** que você digitou. Cobertura nacional, grátis e sem
+  chave. É um processo demorado — comece com um **limite baixo por cidade**.
+- **Decisor** — vem do LinkedIn (perfil público do dono/sócio/diretor, sem login)
+  e, quando a base CNPJ responde, do **QSA da Receita** (sócio de maior cargo:
+  presidente → administrador → diretor → titular → sócio, ignorando sócios que são
+  outras empresas).
 - **E-mail mais assertivo** — com **Verificação profunda (SMTP)** ligada, em vez
   de chutar `nome.sobrenome@`, o app testa os padrões no servidor e **trava no
   e-mail que a caixa aceita**. (A porta 25 costuma ser bloqueada em rede
   residencial; nesse caso ele volta ao padrão mais provável.)
 
+> ⚠️ **Base de CNPJ (Casa dos Dados):** essa fonte passou a exigir desafio
+> Cloudflare e normalmente **não retorna mais dados** por acesso automático. O
+> app avisa quando isso acontece. Por isso a busca nacional é feita pelo Google
+> Maps, não pela base CNPJ. O campo **CNAE** só afeta a base CNPJ.
+
 ## Como usar a tela
 
 1. **Cidades** — uma por linha (ex.: Curitiba, Londrina…). *Ou* marque
-   **Brasil inteiro** para ignorar cidades e varrer o país pela base CNPJ.
+   **Brasil inteiro** para varrer o país todo pelo Google Maps.
 2. **Tipo de negócio** — ex.: `concessionária`, `revenda de carros`, `seminovos`.
-3. **CNAE** — código(s) do ramo para a base CNPJ (vazio = concessionárias).
-4. **Fontes** — marque Google Maps, Sites, CNPJ e/ou LinkedIn.
-5. **Limite por cidade / UF** — quantos registros puxar de cada cidade ou estado.
-6. **Gerar lista** — acompanhe o progresso embaixo.
-7. **Baixar CSV** — escolhe onde salvar.
+   É o que manda na busca do Google Maps (inclusive no modo Brasil inteiro).
+3. **Fontes** — marque Google Maps, Sites, CNPJ e/ou LinkedIn.
+4. **Limite por cidade** — quantos lugares puxar de cada cidade.
+5. **Gerar lista** — acompanhe o progresso embaixo.
+6. **Baixar CSV** — escolhe onde salvar.
 
 O CSV sai no formato: `nome_completo, telefone, email, observacoes`
 (telefone só com dígitos, sem +55; `observacoes` traz empresa · cidade · cargo · site).

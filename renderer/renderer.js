@@ -64,9 +64,9 @@ function readParams() {
   };
 }
 
-/* "Brasil inteiro" usa a base CNPJ — liga a fonte automaticamente. */
+/* "Brasil inteiro" varre cidades no Google Maps — liga a fonte automaticamente. */
 $("nationwide").addEventListener("change", () => {
-  if ($("nationwide").checked) $("src-cnpj").checked = true;
+  if ($("nationwide").checked) $("src-maps").checked = true;
 });
 
 /* Links externos fora da tabela (ex.: tabela de CNAEs). */
