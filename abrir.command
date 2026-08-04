@@ -23,7 +23,7 @@ if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; th
     if [ "$BEFORE" != "$AFTER" ]; then
       echo "✅ Atualizado para a versão mais recente!"
       # Se as dependências mudaram, reinstala.
-      if git diff --name-only "$BEFORE" "$AFTER" 2>/dev/null | grep -q "lead-generator/package.json"; then
+      if git diff --name-only "$BEFORE" "$AFTER" 2>/dev/null | grep -q "package.json"; then
         echo "📦 Atualizando componentes do app…"
         npm install
       fi

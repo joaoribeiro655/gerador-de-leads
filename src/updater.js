@@ -11,7 +11,7 @@ const https = require("node:https");
 // Onde as versões novas são publicadas (GitHub Releases).
 // Troque aqui se um dia mudar o repositório de distribuição.
 const REPO_OWNER = "joaoribeiro655";
-const REPO_NAME = "n8n";
+const REPO_NAME = "gerador-de-leads";
 
 function fetchLatestRelease() {
   return new Promise((resolve, reject) => {
