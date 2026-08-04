@@ -30,7 +30,13 @@
         <label class="label">UF (para a base de CNPJ)</label>
         <input id="uf" class="input" placeholder="PR" maxlength="2" />
 
-        <label class="label">Limite por cidade</label>
+        <label class="chk chk-block"><input type="checkbox" id="nationwide" /> <span>🇧🇷 <strong>Brasil inteiro</strong> — varre as 27 UFs na base CNPJ (ignora as cidades)</span></label>
+
+        <label class="label">CNAE (base CNPJ · separe por vírgula)</label>
+        <input id="cnae" class="input" placeholder="4511101, 4511102" />
+        <p class="hint">Vazio = concessionárias. Troque o CNAE para mirar outro nicho no Brasil todo. <a href="#" data-ext="https://cnae.ibge.gov.br/">tabela de CNAEs</a></p>
+
+        <label class="label">Limite por cidade / UF</label>
         <input id="limit" class="input" type="number" min="1" max="120" value="30" />
 
         <label class="label">Fontes</label>

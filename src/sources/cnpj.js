@@ -17,25 +17,64 @@ const UA =
 const CASA_DOS_DADOS = "https://api.casadosdados.com.br/v2/public/cnpj/search";
 const BRASILAPI = "https://brasilapi.com.br/api/cnpj/v1/";
 
+// As 27 unidades federativas — usadas no modo "Brasil inteiro" para varrer o
+// país todo pela base da Receita (que cobre 100% das empresas ativas).
+const UFS = [
+  "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO",
+  "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI",
+  "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+];
+
 function onlyDigits(s) {
   return (s || "").replace(/\D/g, "");
 }
 
 /**
+ * Um sócio do QSA é pessoa jurídica (outra empresa) — não serve como decisor
+ * para contato. Detecta pelo documento (CNPJ tem 14 dígitos; CPF vem mascarado
+ * com poucos dígitos) ou pelo identificador da Receita (1 = PJ).
+ */
+function isSocioPj(s) {
+  const doc = onlyDigits(s.cnpj_cpf_do_socio || s.cpf_cnpj_socio || "");
+  if (doc.length >= 12) return true;
+  const ident = s.identificador_de_socio ?? s.identificador_socio ?? null;
+  return ident === 1 || ident === "1";
+}
+
+/** Peso do cargo: quanto maior, mais "dono/decisor" é. */
+function roleRank(role) {
+  const r = (role || "").toLowerCase();
+  if (/presidente/.test(r)) return 6;
+  if (/administrador/.test(r)) return 5; // sócio-administrador, administrador
+  if (/diretor/.test(r)) return 4;
+  if (/titular/.test(r)) return 3; // empresário/titular (EI/MEI)
+  if (/s[óo]cio/.test(r)) return 2;
+  return 1;
+}
+
+/**
  * Escolhe o sócio que provavelmente é o decisor a partir do QSA da Receita.
- * Prioriza quem é administrador/diretor/presidente; senão, o primeiro sócio.
+ * Ignora sócios pessoa jurídica e ranqueia por cargo
+ * (presidente > administrador > diretor > titular > sócio).
  */
 function pickDecisorFromQsa(qsa) {
-  const partners = (Array.isArray(qsa) ? qsa : [])
+  const all = (Array.isArray(qsa) ? qsa : [])
     .map((s) => ({
       name: (s.nome_socio || s.nome || "").trim(),
       role: (s.qualificacao_socio || s.qual || "").trim(),
+      pj: isSocioPj(s),
     }))
     .filter((p) => p.name);
-  if (!partners.length) return { name: "", role: "", partners };
-  const chefe =
-    partners.find((p) => /administrador|presidente|diretor|titular/i.test(p.role)) || partners[0];
-  return { name: chefe.name, role: chefe.role, partners };
+
+  const partners = all.filter((p) => !p.pj);
+  const pool = partners.length ? partners : all; // se só houver PJ, usa mesmo assim
+  if (!pool.length) return { name: "", role: "", partners: all };
+
+  const chefe = pool
+    .map((p, i) => ({ ...p, i }))
+    .sort((a, b) => roleRank(b.role) - roleRank(a.role) || a.i - b.i)[0];
+
+  return { name: chefe.name, role: chefe.role, partners: pool };
 }
 
 function mapCasaItem(item, city) {
@@ -136,4 +175,4 @@ async function enrichByCnpj(cnpj) {
   }
 }
 
-module.exports = { listByCnae, enrichByCnpj, onlyDigits, pickDecisorFromQsa };
+module.exports = { listByCnae, enrichByCnpj, onlyDigits, pickDecisorFromQsa, UFS };

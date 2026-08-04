@@ -6,10 +6,10 @@ const path = require("node:path");
 
 const { scrapeGoogleMaps } = require("./sources/googleMaps");
 const { extractFromWebsite, phoneToWhatsapp } = require("./sources/website");
-const { listByCnae, enrichByCnpj } = require("./sources/cnpj");
+const { listByCnae, enrichByCnpj, UFS } = require("./sources/cnpj");
 const { enrichLinkedin } = require("./sources/linkedin");
 const { createSearcher } = require("./sources/websearch");
-const { bestGuessEmail, domainFromUrl, pickBestEmail } = require("./sources/email");
+const { bestGuessEmail, bestVerifiedEmail, domainFromUrl, pickBestEmail } = require("./sources/email");
 const { findEmailBySearch } = require("./sources/emailSearch");
 const { validateEmail, STATUS_LABEL } = require("./sources/emailValidate");
 const wa = require("./sources/whatsapp");
@@ -92,6 +92,7 @@ ipcMain.handle("run", async (event, params) => {
     onlyWithEmail = false,
     deepEmail = false,
     preferDecisor = false,
+    nationwide = false,
   } = params || {};
 
   let leads = [];
@@ -108,13 +109,25 @@ ipcMain.handle("run", async (event, params) => {
       }
     }
 
-    // 2) Base de CNPJ (Casa dos Dados) — lista por CNAE + município
+    // 2) Base de CNPJ (Casa dos Dados) — lista por CNAE + município/UF.
+    //    No modo "Brasil inteiro", varre as 27 UFs (cobertura nacional real,
+    //    sem depender de digitar cidade por cidade).
     if (sources.cnpj) {
-      const targets = cities.length ? cities : [""];
-      for (const city of targets) {
-        progress(`Buscando CNPJs (${city || "geral"})…`);
-        const found = await listByCnae({ cnaes: cnae, uf, city, limit });
-        leads.push(...found);
+      if (nationwide) {
+        progress("Base CNPJ — varrendo o Brasil inteiro (27 UFs)…");
+        let i = 0;
+        for (const estado of UFS) {
+          progress(`CNPJs por CNAE em ${estado} (${++i}/${UFS.length})…`);
+          const found = await listByCnae({ cnaes: cnae, uf: estado, city: "", limit });
+          leads.push(...found);
+        }
+      } else {
+        const targets = cities.length ? cities : [""];
+        for (const city of targets) {
+          progress(`Buscando CNPJs (${city || uf || "geral"})…`);
+          const found = await listByCnae({ cnaes: cnae, uf, city, limit });
+          leads.push(...found);
+        }
       }
     }
 
@@ -180,9 +193,13 @@ ipcMain.handle("run", async (event, params) => {
       const alvo = leads.filter((l) => l.name && l.website && !l.emailGuess);
       let done = 0;
       for (const lead of alvo) {
-        const guess = await bestGuessEmail(lead.name, domainFromUrl(lead.website));
+        // Com "verificação profunda", testa os padrões no servidor e trava no
+        // que a caixa aceita — bem mais assertivo que só chutar o mais comum.
+        const guess = deepEmail
+          ? await bestVerifiedEmail(lead.name, domainFromUrl(lead.website))
+          : await bestGuessEmail(lead.name, domainFromUrl(lead.website));
         if (guess) lead.emailGuess = guess;
-        progress(`E-mail provável: ${++done}/${alvo.length}…`);
+        progress(`E-mail do decisor${deepEmail ? " (verificando)" : ""}: ${++done}/${alvo.length}…`);
       }
     }
 
