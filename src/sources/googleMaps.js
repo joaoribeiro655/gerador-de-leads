@@ -12,7 +12,12 @@
  * isolados em CONSTS para facilitar manutenção quando algo parar de funcionar.
  */
 
-const { BrowserWindow } = require("electron");
+const { BrowserWindow, session } = require("electron");
+
+// User-Agent de um Chrome real — o Google serve páginas diferentes (e barra mais)
+// quando acha que é um navegador "estranho".
+const UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 const SEL = {
   feed: 'div[role="feed"]',
@@ -26,10 +31,59 @@ const SEL = {
   reviews: "div.F7nice span[aria-label*='avalia'], div.F7nice span[aria-label*='review']",
 };
 
+// Presença dos resultados = o feed OU ao menos um link de lugar já renderizado.
+const RESULTS_READY = `!!document.querySelector('div[role="feed"]') || !!document.querySelector("a[href*='/maps/place/']")`;
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function searchUrl(query) {
   return "https://www.google.com/maps/search/" + encodeURIComponent(query) + "?hl=pt-BR";
+}
+
+/**
+ * Injeta cookies de consentimento para pular a tela "Antes de continuar…"
+ * do Google (que, num perfil novo, impede o Maps de mostrar resultados).
+ */
+async function primeConsent() {
+  const jar = session.defaultSession.cookies;
+  const common = { domain: ".google.com", path: "/", secure: true };
+  const tries = [
+    { url: "https://www.google.com", name: "SOCS", value: "CAISNQgDEitib3FfaWRlbnRpdHlmcm9udGVuZAAaAnB0IAEaBgiA_LyaBg", ...common },
+    { url: "https://www.google.com", name: "CONSENT", value: "YES+cb.20240101-00-p0.pt+FX+000", ...common },
+  ];
+  for (const c of tries) {
+    try {
+      await jar.set(c);
+    } catch {
+      /* ignora cookie que não colar */
+    }
+  }
+}
+
+/** Tenta achar e clicar um botão de "Aceitar/Concordar" da tela de consentimento. */
+async function dismissConsent(wc) {
+  const clicked = await wc
+    .executeJavaScript(
+      `(() => {
+        const rx = /^(aceitar tudo|aceito|concordo|aceitar|accept all|i agree|agree)$/i;
+        const btns = [...document.querySelectorAll('button, [role="button"], input[type="submit"]')];
+        const hit = btns.find(b => rx.test((b.innerText || b.value || '').trim()));
+        if (hit) { hit.click(); return true; }
+        return false;
+      })()`,
+    )
+    .catch(() => false);
+  return clicked;
+}
+
+/** Snapshot do que a página está mostrando — para diagnosticar bloqueios. */
+async function pageDiag(wc) {
+  return wc
+    .executeJavaScript(
+      `({ url: location.href, title: document.title,
+          body: (document.body ? document.body.innerText.slice(0,160).replace(/\\s+/g,' ').trim() : '') })`,
+    )
+    .catch(() => ({ url: "", title: "", body: "" }));
 }
 
 async function waitForSelector(wc, selector, timeout = 20000) {
@@ -38,6 +92,16 @@ async function waitForSelector(wc, selector, timeout = 20000) {
     const ok = await wc
       .executeJavaScript(`!!document.querySelector(${JSON.stringify(selector)})`)
       .catch(() => false);
+    if (ok) return true;
+    await sleep(500);
+  }
+  return false;
+}
+
+async function waitForExpr(wc, expr, timeout = 20000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    const ok = await wc.executeJavaScript(expr).catch(() => false);
     if (ok) return true;
     await sleep(500);
   }
@@ -58,13 +122,34 @@ async function scrapeGoogleMaps({ query, limit = 30, onProgress }) {
     height: 900,
     webPreferences: { offscreen: false, javascript: true, images: false },
   });
+  win.webContents.setUserAgent(UA);
 
   try {
     log(`Abrindo Google Maps: "${query}"…`);
+    await primeConsent();
     await win.loadURL(searchUrl(query));
-    const ok = await waitForSelector(win.webContents, SEL.feed, 25000);
+
+    let ok = await waitForExpr(win.webContents, RESULTS_READY, 25000);
+
+    // Perfil novo costuma cair na tela "Antes de continuar…": tenta aceitar e
+    // esperar de novo.
     if (!ok) {
-      log("Não consegui carregar a lista (Google pode ter pedido captcha).");
+      const dismissed = await dismissConsent(win.webContents);
+      if (dismissed) {
+        log("Passando pela tela de consentimento do Google…");
+        await sleep(1500);
+        ok = await waitForExpr(win.webContents, RESULTS_READY, 20000);
+      }
+    }
+
+    if (!ok) {
+      const d = await pageDiag(win.webContents);
+      const motivo = /consent|antes de continuar|before you continue/i.test(d.title + " " + d.body)
+        ? "tela de consentimento do Google"
+        : /sorry|unusual traffic|captcha|not a robot|recaptcha/i.test(d.title + " " + d.body)
+          ? "captcha/tráfego incomum"
+          : "layout desconhecido";
+      log(`Maps não carregou (${motivo}). Página: "${d.title || d.url || "?"}"`);
       return [];
     }
 
