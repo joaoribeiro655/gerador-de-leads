@@ -15,16 +15,23 @@
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "electron": "^31.7.6",
+    "electron": "^43.2.0",
     "electron-builder": "^24.13.3"
   },
   "build": {
     "appId": "ai.moldura.geradordeleads",
     "productName": "Gerador de Leads",
-    "files": ["src/**/*", "renderer/**/*", "build/icon.png"],
+    "files": [
+      "src/**/*",
+      "renderer/**/*",
+      "build/icon.png"
+    ],
     "mac": {
       "category": "public.app-category.business",
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "icon": "build/icon.png"
     },
     "publish": [
