@@ -101,12 +101,29 @@ function mapCasaItem(item, city) {
   };
 }
 
+/** Extrai a lista de empresas do JSON da Casa dos Dados, tolerando variações
+ *  de formato da API (que muda de tempos em tempos). */
+function extractCasaItems(json) {
+  const cands = [
+    json?.data?.cnpj,
+    json?.data?.data,
+    json?.data?.results,
+    json?.cnpj,
+    json?.results,
+    Array.isArray(json?.data) ? json.data : null,
+    Array.isArray(json) ? json : null,
+  ];
+  for (const c of cands) if (Array.isArray(c) && c.length) return c;
+  return [];
+}
+
 /**
  * Lista empresas por CNAE + (uf/município). Best-effort contra a Casa dos Dados.
- * @param {{cnaes?:string[], uf?:string, city?:string, limit?:number}} opts
+ * @param {{cnaes?:string[], uf?:string, city?:string, limit?:number, onProgress?:Function}} opts
  */
 async function listByCnae(opts = {}) {
-  const { cnaes = ["4511101", "4511102"], uf, city, limit = 50 } = opts;
+  const { cnaes = ["4511101", "4511102"], uf, city, limit = 50, onProgress } = opts;
+  const log = (m) => onProgress && onProgress(m);
   const body = {
     query: {
       termo: [],
@@ -117,7 +134,7 @@ async function listByCnae(opts = {}) {
       situacao_cadastral: "ATIVA",
     },
     range_query: {},
-    extras: { somente_mei: false, excluir_mei: false, com_email: true, incluir_atividade_secundaria: false },
+    extras: { somente_mei: false, excluir_mei: false, com_email: false, incluir_atividade_secundaria: false },
     page: 1,
   };
 
@@ -128,21 +145,36 @@ async function listByCnae(opts = {}) {
     try {
       const res = await fetch(CASA_DOS_DADOS, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "User-Agent": UA },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": UA,
+          Origin: "https://casadosdados.com.br",
+          Referer: "https://casadosdados.com.br/",
+        },
         body: JSON.stringify(body),
       });
-      if (!res.ok) break;
+      if (!res.ok) {
+        // Não falha em silêncio: avisa o motivo (limite/bloqueio da API pública).
+        log(
+          `Base CNPJ indisponível (HTTP ${res.status}${res.status === 429 ? " — limite de uso" : ""}).` +
+            (res.status === 403 || res.status === 429 ? " Tente mais tarde ou reduza o limite." : ""),
+        );
+        break;
+      }
       json = await res.json();
-    } catch {
+    } catch (err) {
+      log(`Falha ao consultar a base CNPJ: ${err?.message || err}.`);
       break;
     }
-    const items = json?.data?.cnpj || json?.cnpj || [];
+    const items = extractCasaItems(json);
     if (!items.length) break;
     for (const it of items) {
       leads.push(mapCasaItem(it, city));
       if (leads.length >= limit) break;
     }
-    const totalPages = json?.data?.count ? Math.ceil(json.data.count / 20) : page;
+    const total = json?.data?.count ?? json?.count ?? null;
+    const totalPages = total ? Math.ceil(total / 20) : page;
     if (page >= totalPages) break;
   }
   return leads;

@@ -100,6 +100,7 @@ ipcMain.handle("run", async (event, params) => {
   try {
     // 1) Google Maps (fonte principal)
     if (sources.maps) {
+      const antes = leads.length;
       const targets = cities.length ? cities : [""];
       for (const city of targets) {
         const query = city ? `${businessType} em ${city}` : businessType;
@@ -107,28 +108,31 @@ ipcMain.handle("run", async (event, params) => {
         for (const f of found) f.city = f.city || city;
         leads.push(...found);
       }
+      progress(`Google Maps: ${leads.length - antes} empresas.`);
     }
 
     // 2) Base de CNPJ (Casa dos Dados) — lista por CNAE + município/UF.
     //    No modo "Brasil inteiro", varre as 27 UFs (cobertura nacional real,
     //    sem depender de digitar cidade por cidade).
     if (sources.cnpj) {
+      const antes = leads.length;
       if (nationwide) {
         progress("Base CNPJ — varrendo o Brasil inteiro (27 UFs)…");
         let i = 0;
         for (const estado of UFS) {
           progress(`CNPJs por CNAE em ${estado} (${++i}/${UFS.length})…`);
-          const found = await listByCnae({ cnaes: cnae, uf: estado, city: "", limit });
+          const found = await listByCnae({ cnaes: cnae, uf: estado, city: "", limit, onProgress: progress });
           leads.push(...found);
         }
       } else {
         const targets = cities.length ? cities : [""];
         for (const city of targets) {
           progress(`Buscando CNPJs (${city || uf || "geral"})…`);
-          const found = await listByCnae({ cnaes: cnae, uf, city, limit });
+          const found = await listByCnae({ cnaes: cnae, uf, city, limit, onProgress: progress });
           leads.push(...found);
         }
       }
+      progress(`Base CNPJ: ${leads.length - antes} empresas.`);
     }
 
     leads = dedupe(leads);
