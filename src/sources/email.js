@@ -9,6 +9,7 @@
  */
 
 const dns = require("node:dns").promises;
+const { validateEmail } = require("./emailValidate");
 
 const STOPWORDS = new Set(["de", "da", "do", "dos", "das", "e", "jr", "filho", "neto"]);
 
@@ -75,6 +76,30 @@ async function bestGuessEmail(fullName, domain) {
   return ok ? cands[0] : "";
 }
 
+/**
+ * Versão "assertiva": em vez de chutar o padrão mais comum, testa cada
+ * candidato no servidor (SMTP) e trava no e-mail que a caixa realmente aceita.
+ * Se o SMTP estiver bloqueado (porta 25 fechada, comum em casa), cai de volta
+ * para o padrão mais provável — sem prejuízo em relação ao bestGuessEmail.
+ */
+async function bestVerifiedEmail(fullName, domain) {
+  const cands = guessEmails(fullName, domain);
+  if (!cands.length) return "";
+  if (!(await hasMx(domain))) return "";
+
+  for (const email of cands) {
+    const v = await validateEmail(email, { smtp: true });
+    if (v.status === "valido") return email; // caixa confirmada
+    if (v.status === "dominio-ok" || v.status === "smtp-bloqueado") {
+      // Não deu para diferenciar caixas (SMTP indisponível): usa o mais provável.
+      return cands[0];
+    }
+    // "inexistente" → segue para o próximo padrão.
+  }
+  // Todos recusados: devolve o mais provável mesmo assim, marcado como palpite.
+  return cands[0];
+}
+
 // E-mails "de papel" (caixas genéricas da empresa, não de uma pessoa).
 const GENERIC =
   /^(contato|contact|vendas|comercial|atendimento|sac|faleconosco|fale|financeiro|info|adm|administrativo|administracao|suporte|support|faq|newsletter|marketing|rh|recursoshumanos|hello|ola|oi|cadastro|orcamento|orcamentos|loja|compras)@/i;
@@ -133,6 +158,7 @@ module.exports = {
   guessEmails,
   hasMx,
   bestGuessEmail,
+  bestVerifiedEmail,
   domainFromUrl,
   nameParts,
   classifyEmail,

@@ -37,10 +37,19 @@ function readParams() {
     .value.split(/[\n,]/)
     .map((s) => s.trim())
     .filter(Boolean);
+  const cnaeRaw = $("cnae").value.trim();
+  const cnae = cnaeRaw
+    ? cnaeRaw
+        .split(/[\s,]+/)
+        .map((s) => s.replace(/\D/g, ""))
+        .filter(Boolean)
+    : ["4511101", "4511102"];
   return {
     cities,
     businessType: $("businessType").value.trim() || "concessionária",
     uf: $("uf").value.trim(),
+    cnae,
+    nationwide: $("nationwide").checked,
     limit: Math.max(1, Math.min(120, Number($("limit").value) || 30)),
     sources: {
       maps: $("src-maps").checked,
@@ -54,6 +63,20 @@ function readParams() {
     preferDecisor: $("prefer-decisor").checked,
   };
 }
+
+/* "Brasil inteiro" usa a base CNPJ — liga a fonte automaticamente. */
+$("nationwide").addEventListener("change", () => {
+  if ($("nationwide").checked) $("src-cnpj").checked = true;
+});
+
+/* Links externos fora da tabela (ex.: tabela de CNAEs). */
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-ext]");
+  if (a && !a.closest("#rows")) {
+    e.preventDefault();
+    api.openExternal(a.getAttribute("data-ext"));
+  }
+});
 
 function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
