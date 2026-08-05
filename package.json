@@ -5,6 +5,7 @@
   "description": "App desktop (macOS) para gerar listas de prospecção (cold outreach) raspando Google Maps, sites e bases de CNPJ — sem chaves pagas.",
   "main": "src/main.js",
   "scripts": {
+    "prestart": "node build/prepare-electron.mjs",
     "start": "electron .",
     "icon": "node build/make-icon.mjs",
     "dist": "npm run icon && electron-builder --mac"
