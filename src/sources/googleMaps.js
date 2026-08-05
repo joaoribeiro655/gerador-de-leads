@@ -29,7 +29,53 @@ const SEL = {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function searchUrl(query) {
-  return "https://www.google.com/maps/search/" + encodeURIComponent(query) + "?hl=pt-BR";
+  return "https://www.google.com/maps/search/" + encodeURIComponent(query) + "?hl=pt-BR&gl=BR";
+}
+
+/**
+ * Injeta o cookie de consentimento do Google ANTES de carregar a página.
+ * Sem isso, o Google costuma redirecionar para consent.google.com (muro de
+ * cookies) e o `div[role="feed"]` nunca aparece — resultado: zero lugares.
+ * Definir CONSENT=YES+ em .google.com pula esse muro.
+ */
+async function setConsentCookie(wc) {
+  const value = "YES+cb.20240101-00-p0.pt-BR+FX+000";
+  const targets = [
+    { url: "https://www.google.com", domain: ".google.com" },
+    { url: "https://consent.google.com", domain: ".google.com" },
+  ];
+  for (const t of targets) {
+    await wc.session.cookies
+      .set({ url: t.url, name: "CONSENT", value, domain: t.domain, path: "/", secure: true })
+      .catch(() => {});
+    await wc.session.cookies
+      .set({ url: t.url, name: "SOCS", value: "CAI", domain: t.domain, path: "/", secure: true })
+      .catch(() => {});
+  }
+}
+
+/**
+ * Se caímos no muro de consentimento mesmo assim, tenta clicar em
+ * "Aceitar tudo" / "Rejeitar tudo" para liberar o Maps.
+ */
+async function dismissConsent(wc) {
+  const url = wc.getURL() || "";
+  if (!/consent\.google\.|\/consent/.test(url)) return false;
+  try {
+    await wc.executeJavaScript(`(() => {
+      const rx = /(aceitar tudo|aceito|concordo|accept all|reject all|rejeitar tudo)/i;
+      const btns = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"]'));
+      const hit = btns.find((b) => rx.test((b.innerText || b.value || b.getAttribute('aria-label') || '')));
+      if (hit) { hit.click(); return true; }
+      const form = document.querySelector('form[action*="consent"]');
+      if (form) { form.submit(); return true; }
+      return false;
+    })()`);
+    await sleep(2500);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function waitForSelector(wc, selector, timeout = 20000) {
@@ -42,6 +88,56 @@ async function waitForSelector(wc, selector, timeout = 20000) {
     await sleep(500);
   }
   return false;
+}
+
+/** Extrai os dados de UMA ficha de lugar já carregada (ou pela URL dada). */
+async function extractPlace(wc, placeUrl) {
+  const data = await wc
+    .executeJavaScript(`(() => {
+      const q = (s) => document.querySelector(s);
+      const txt = (el) => (el ? el.textContent.trim() : "");
+      const sel = ${JSON.stringify(SEL)};
+      const phoneBtn = q(sel.phone);
+      const phone = phoneBtn
+        ? (phoneBtn.getAttribute("data-item-id") || "").replace("phone:tel:", "")
+        : "";
+      const siteEl = q(sel.website);
+      const addrEl = q(sel.address);
+      const addr = addrEl
+        ? (addrEl.getAttribute("aria-label") || addrEl.textContent || "").replace(/^Endereço:?\\s*/i, "").trim()
+        : "";
+      const reviewsEl = q(sel.reviews);
+      return {
+        name: txt(q(sel.name)),
+        phone,
+        website: siteEl ? siteEl.href : "",
+        address: addr,
+        category: txt(q(sel.category)),
+        rating: txt(q(sel.rating)),
+        reviews: reviewsEl ? (reviewsEl.getAttribute("aria-label") || reviewsEl.textContent || "").replace(/\\D/g, "") : "",
+      };
+    })()`)
+    .catch(() => null);
+
+  if (!data || !data.name) return null;
+  return {
+    company: data.name,
+    name: "",
+    category: data.category || "",
+    phone: (data.phone || "").trim(),
+    whatsapp: "",
+    email: "",
+    website: data.website || "",
+    instagram: "",
+    address: data.address || "",
+    city: "",
+    rating: data.rating || "",
+    reviews: data.reviews || "",
+    cnpj: "",
+    source: "google_maps",
+    mapsUrl: placeUrl || wc.getURL() || "",
+    linkedinSearch: "",
+  };
 }
 
 /**
@@ -61,10 +157,32 @@ async function scrapeGoogleMaps({ query, limit = 30, onProgress }) {
 
   try {
     log(`Abrindo Google Maps: "${query}"…`);
+    await setConsentCookie(win.webContents);
     await win.loadURL(searchUrl(query));
-    const ok = await waitForSelector(win.webContents, SEL.feed, 25000);
+
+    // Se mesmo assim caiu no muro de consentimento, tenta liberar e recarregar.
+    if (await dismissConsent(win.webContents)) {
+      log("Liberando consentimento do Google…");
+      await win.loadURL(searchUrl(query)).catch(() => {});
+    }
+
+    let ok = await waitForSelector(win.webContents, SEL.feed, 25000);
     if (!ok) {
-      log("Não consegui carregar a lista (Google pode ter pedido captcha).");
+      // Busca com um único resultado abre a ficha direto — não há "feed",
+      // mas há um lugar. Trata esse caso em vez de devolver vazio.
+      const single = await waitForSelector(win.webContents, SEL.name, 4000);
+      const curUrl = win.webContents.getURL() || "";
+      if (single && curUrl.includes("/maps/place/")) {
+        log("Resultado único — coletando a ficha direto.");
+        const one = await extractPlace(win.webContents, curUrl);
+        return one ? [one] : [];
+      }
+      const blocked = /consent\.google\.|\/sorry\//.test(curUrl);
+      log(
+        blocked
+          ? "Google bloqueou a busca (captcha/consentimento). Tente de novo em alguns minutos ou use a fonte CNPJ."
+          : "Não consegui carregar a lista do Maps (layout pode ter mudado ou sem resultados para esta busca).",
+      );
       return [];
     }
 
@@ -96,51 +214,8 @@ async function scrapeGoogleMaps({ query, limit = 30, onProgress }) {
         await win.loadURL(links[i]);
         await waitForSelector(win.webContents, SEL.name, 15000);
         await sleep(600);
-        const data = await win.webContents.executeJavaScript(`(() => {
-          const q = (s) => document.querySelector(s);
-          const txt = (el) => (el ? el.textContent.trim() : "");
-          const sel = ${JSON.stringify(SEL)};
-          const phoneBtn = q(sel.phone);
-          const phone = phoneBtn
-            ? (phoneBtn.getAttribute("data-item-id") || "").replace("phone:tel:", "")
-            : "";
-          const siteEl = q(sel.website);
-          const addrEl = q(sel.address);
-          const addr = addrEl
-            ? (addrEl.getAttribute("aria-label") || addrEl.textContent || "").replace(/^Endereço:?\\s*/i, "").trim()
-            : "";
-          const reviewsEl = q(sel.reviews);
-          return {
-            name: txt(q(sel.name)),
-            phone,
-            website: siteEl ? siteEl.href : "",
-            address: addr,
-            category: txt(q(sel.category)),
-            rating: txt(q(sel.rating)),
-            reviews: reviewsEl ? (reviewsEl.getAttribute("aria-label") || reviewsEl.textContent || "").replace(/\\D/g, "") : "",
-          };
-        })()`);
-
-        if (data && data.name) {
-          leads.push({
-            company: data.name,
-            name: "",
-            category: data.category || "",
-            phone: (data.phone || "").trim(),
-            whatsapp: "",
-            email: "",
-            website: data.website || "",
-            instagram: "",
-            address: data.address || "",
-            city: "",
-            rating: data.rating || "",
-            reviews: data.reviews || "",
-            cnpj: "",
-            source: "google_maps",
-            mapsUrl: links[i],
-            linkedinSearch: "",
-          });
-        }
+        const lead = await extractPlace(win.webContents, links[i]);
+        if (lead) leads.push(lead);
         log(`Coletados ${leads.length}/${links.length}…`);
       } catch {
         /* pula lugar que falhar */
