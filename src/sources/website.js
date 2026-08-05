@@ -16,8 +16,12 @@ const CONTACT_PATHS = [
   "",
   "contato",
   "contato.html",
+  "contato.php",
+  "contatos",
   "fale-conosco",
   "fale-conosco.html",
+  "fale-conosco.php",
+  "faleconosco",
   "contact",
   "sobre",
   "institucional",
@@ -138,12 +142,27 @@ async function extractFromWebsite(website) {
   const base = normalizeBaseUrl(website);
   if (!base) return { email: "", emails: [], whatsapp: "", instagram: "" };
 
+  // Muitos sites de empresa pequena têm TLS quebrado/expirado: se o https não
+  // devolver nada, tenta o mesmo host em http antes de desistir.
+  const bases = [base];
+  if (base.startsWith("https://")) bases.push("http://" + base.slice("https://".length));
+
   const emailsSet = new Set();
   let whatsapp = "";
   let instagram = "";
 
+  // Descobre qual base responde (evita varrer todos os caminhos numa base morta).
+  let liveBase = null;
+  for (const b of bases) {
+    if (await fetchText(b)) {
+      liveBase = b;
+      break;
+    }
+  }
+  if (!liveBase) return { email: "", emails: [], whatsapp: "", instagram: "" };
+
   for (const p of CONTACT_PATHS) {
-    const url = p ? `${base}/${p}` : base;
+    const url = p ? `${liveBase}/${p}` : liveBase;
     const html = await fetchText(url);
     if (!html) continue;
 
